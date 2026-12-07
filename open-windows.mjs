@@ -1,39 +1,43 @@
 #!/usr/bin/env node
-// arras proxy launcher
+// browser-window-script
 //
-// Opens several browser windows on arras.io, each going out through its own Oxylabs proxy IP, for
-// servers where arras allows several tanks per player (e.g. sandbox). You play every window yourself:
-// this tool never clicks, types or sends input to the game.
+// Opens several browser windows on one web address, each going out through its own Oxylabs proxy IP.
+// You use every window yourself: the script never clicks, types or sends input to the page.
 //
-//   node arras-launcher.mjs                 asks for everything
-//   node arras-launcher.mjs --help          all options
+//   node open-windows.mjs            asks for everything
+//   node open-windows.mjs --help     all options
 //
-// Needs: Node.js 18+ and Google Chrome (or Microsoft Edge on Windows). No other installs.
+// Needs Node.js 18+ and Google Chrome (or Microsoft Edge on Windows). Nothing else to install.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import tls from "node:tls";
 
-const HELP = `arras proxy launcher - one browser window per Oxylabs proxy IP
+const DEFAULT_DATA_DIR = path.join(os.homedir(), ".browser-window-script");
+const HELP = `browser-window-script - open one browser window per Oxylabs proxy IP
 
-usage: node arras-launcher.mjs [options]        (with no options it asks for everything)
+usage: node open-windows.mjs [options]        (with no options it asks for everything)
 
-  --windows N        how many windows to open
-  --server CODE      arras server code: the part after # in the arras.io address
-  --type TYPE        isp (default) | dedicated-isp | datacenter | residential
-  --first-port P     first proxy port to use (default 8001; window 2 uses P+1, ...)
-  --screen WxH       screen size used to tile the windows (detected automatically)
-  --browser PATH     browser executable, if Chrome/Edge is not found automatically
-  --reset            ignore the saved login and ask again
-  --minutes M        close everything after M minutes (default: run until you press Enter)
+  --url LINK           the web address to open in every window
+  --windows N          how many windows to open
+  --type TYPE          isp (default) | dedicated-isp | datacenter | residential
+  --first-port P       first proxy port to use (default 8001; window 2 uses P+1, ...)
+  --allow-only LIST    strict mode: only these domains (and their subdomains) may use the proxy,
+                       comma-separated, e.g. arras.io,uvwx.xyz,challenges.cloudflare.com
+  --no-block           let ads and trackers through (the browser's own background traffic stays blocked)
+  --screen WxH         screen size used to tile the windows (detected automatically)
+  --browser PATH       browser executable, if Chrome/Edge is not found automatically
+  --reset              ask for the login again instead of using the saved one
+  --forget             delete the saved login and settings, then exit
+  --minutes M          close everything after M minutes (default: run until you press Enter)
 
-Login can also come from the environment: OXYLABS_USER and OXYLABS_PASS.
-Saved settings and the per-window browser profiles live in ${path.join(os.homedir(), ".arras-proxy-launcher")}`;
+The login can also come from the environment: OXYLABS_USER and OXYLABS_PASS.
+Saved settings, browser profiles and the last session's data report are in ${DEFAULT_DATA_DIR}`;
 
 // ---------------------------------------------------------------- options
 const argv = process.argv.slice(2);
@@ -41,8 +45,9 @@ const flag = (n) => argv.includes(`--${n}`);
 const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined; };
 if (flag("help") || flag("h")) { console.log(HELP); process.exit(0); }
 
-const DATA_DIR = path.resolve(opt("data-dir") || path.join(os.homedir(), ".arras-proxy-launcher"));
+const DATA_DIR = path.resolve(opt("data-dir") || DEFAULT_DATA_DIR);
 const CONFIG = path.join(DATA_DIR, "config.json");
+const OLD_CONFIG = path.join(os.homedir(), ".arras-proxy-launcher", "config.json"); // earlier version of this script
 const PROFILES = path.join(DATA_DIR, "profiles");
 const IS_WIN = process.platform === "win32";
 
@@ -53,11 +58,39 @@ const TYPES = [
   { key: "residential", label: "Residential proxies", host: "pr.oxylabs.io", port: 7777, prefix: "customer-", sticky: true },
 ];
 
-// Only these hosts go through the proxy. Everything else (ads, trackers, the browser's own background
-// downloads - about 130 MB on a new profile) is refused locally: never billed, never sent from your IP.
-const ALLOW = ["arras.io", "uvwx.xyz", "challenges.cloudflare.com", "ip.oxylabs.io", "fonts.googleapis.com", "fonts.gstatic.com"];
-const isAllowed = (h) => ALLOW.some((a) => h === a || h.endsWith("." + a));
-const isGame = (h) => h === "uvwx.xyz" || h.endsWith(".uvwx.xyz");
+// ---------------------------------------------------------------- what may use the proxy
+// The browser's own background downloads. On a new profile these are ~130 MB (optimisation models,
+// component updates, Safe Browsing lists), and through a proxy every byte is billed.
+const BROWSER_BACKGROUND = [
+  "optimizationguide-pa.googleapis.com", "gvt1.com", "update.googleapis.com", "safebrowsing.googleapis.com",
+  "clientservices.googleapis.com", "content-autofill.googleapis.com", "clients2.google.com",
+  "clients2.googleusercontent.com", "edge.microsoft.com", "msedge.api.cdp.microsoft.com",
+  "edgeassetservice.azureedge.net", "config.edge.skype.com", "ntp.msn.com", "assets.msn.com",
+  "browser.events.data.msn.com", "smartscreen.microsoft.com", "smartscreen-prod.microsoft.com",
+];
+// Common ad, tracking and ad-sync networks. Not exhaustive: unknown ones still load.
+const ADS_AND_TRACKERS = [
+  "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagmanager.com", "googletagservices.com",
+  "google-analytics.com", "adservice.google.com", "fundingchoicesmessages.google.com", "amazon-adsystem.com",
+  "criteo.com", "criteo.net", "adsrvr.org", "eyeota.net", "playwire.com", "intergient.com", "intergi.com",
+  "moatads.com", "crwdcntrl.net", "ccgateway.net", "openx.net", "openxcdn.net", "pubmatic.com",
+  "rubiconproject.com", "adnxs.com", "taboola.com", "outbrain.com", "scorecardresearch.com",
+  "analytics.yahoo.com", "liadm.com", "rfihub.com", "adform.net", "everesttech.net", "sitescout.com",
+  "stackadapt.com", "turn.com", "dotomi.com", "kargo.com", "acuityplatform.com", "brand-display.com",
+  "creativecdn.com", "casalemedia.com", "3lift.com", "sharethrough.com", "smartadserver.com", "quantserve.com",
+  "quantcount.com", "hotjar.com", "cloudflareinsights.com", "adsafeprotected.com", "doubleverify.com",
+  "media.net", "bidswitch.net", "id5-sync.com", "33across.com", "yieldmo.com", "teads.tv", "lijit.com",
+];
+const matches = (host, list) => list.some((d) => host === d || host.endsWith("." + d));
+let allowOnly = null; // set from --allow-only / saved settings
+const blockAds = !flag("no-block");
+function permitted(host) {
+  if (allowOnly) return matches(host, allowOnly);
+  if (matches(host, BROWSER_BACKGROUND)) return false;
+  return !(blockAds && matches(host, ADS_AND_TRACKERS));
+}
+// group hosts by site for the data report: pf20rk5i-c.uvwx.xyz -> uvwx.xyz
+const site = (h) => /^[\d.]+$|:/.test(h) ? h : h.split(".").slice(-2).join(".");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const die = (msg) => { console.error(`\n${msg}`); process.exit(1); };
@@ -96,17 +129,32 @@ async function askSecret(question) {
 }
 
 // ---------------------------------------------------------------- settings
-function readConfig() {
-  try { return JSON.parse(readFileSync(CONFIG, "utf8")); } catch { return null; }
+function readJson(p) { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
+function readSaved() {
+  const c = readJson(CONFIG);
+  if (c) return c;
+  const old = readJson(OLD_CONFIG); // carry a login saved by the earlier arras-only version over
+  if (old?.user) return { ...old, url: old.url || (old.server ? `https://arras.io/#${old.server}` : undefined) };
+  return null;
 }
 function saveConfig(c) {
   mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(CONFIG, JSON.stringify(c, null, 2));
   try { chmodSync(CONFIG, 0o600); } catch {}
 }
+function normaliseUrl(s) {
+  s = s.trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
+  try { const u = new URL(s); if (!/^https?:$/.test(u.protocol)) throw 0; return u.href; } catch { return null; }
+}
 
 async function getSettings() {
-  const saved = flag("reset") ? null : readConfig();
+  if (flag("forget")) {
+    for (const p of [CONFIG, OLD_CONFIG]) if (existsSync(p)) { rmSync(p); console.log(`Deleted ${p}`); }
+    console.log("Saved login removed.");
+    process.exit(0);
+  }
+  const saved = flag("reset") ? null : readSaved();
   let user = process.env.OXYLABS_USER, pass = process.env.OXYLABS_PASS, typeKey = opt("type");
   let usingSaved = false;
 
@@ -131,15 +179,21 @@ async function getSettings() {
 
   const windows = Number(opt("windows") ?? await ask("How many windows", String(saved?.windows ?? 2)));
   if (!Number.isInteger(windows) || windows < 1 || windows > 50) die("The number of windows must be a whole number from 1 to 50.");
-  const server = String(opt("server") ?? await ask("arras server code (the part after # in the arras.io address)", saved?.server ?? "")).replace(/^#/, "").trim();
-  if (!server) die("A server code is needed, e.g. na. Open arras.io, pick the server, and copy what comes after # in the address.");
+  const rawUrl = opt("url") ?? await ask("Link to open in every window", saved?.url ?? "");
+  const url = normaliseUrl(rawUrl || "");
+  if (!url) die(`"${rawUrl}" is not a web address. Example: https://example.com`);
 
-  if (usingSaved) saveConfig({ ...saved, type: type.key, windows, server });
+  const allowArg = opt("allow-only");
+  const allow = allowArg !== undefined ? allowArg : saved?.allowOnly;
+  allowOnly = allow ? allow.split(",").map((d) => d.trim().toLowerCase().replace(/^\*?\./, "")).filter(Boolean) : null;
+
+  const settings = { user, pass, type: type.key, windows, url, ...(allowOnly ? { allowOnly: allowOnly.join(",") } : {}) };
+  if (usingSaved) saveConfig(settings);
   else if (!process.env.OXYLABS_PASS) {
-    const a = await ask(`Save this login on this computer? It is stored unencrypted in ${CONFIG} (y/N)`, "N");
-    if (/^y/i.test(a)) saveConfig({ user, pass, type: type.key, windows, server });
+    const a = await ask(`Save this login for next time? It is stored unencrypted in ${CONFIG} (Y/n)`, "Y");
+    if (!/^n/i.test(a)) { saveConfig(settings); console.log("Saved. Next time just press Enter to reuse it; --forget deletes it."); }
   }
-  return { user, pass, type, windows, server };
+  return { user, pass, type, windows, url };
 }
 
 // ---------------------------------------------------------------- proxy plumbing
@@ -181,7 +235,7 @@ async function checkExitIp(w) {
     up.on("error", () => {});
     const raw = await new Promise((resolve, reject) => {
       const s = tls.connect({ socket: up, servername: "ip.oxylabs.io" }, () =>
-        s.write("GET /location HTTP/1.0\r\nHost: ip.oxylabs.io\r\nUser-Agent: arras-launcher\r\n\r\n"));
+        s.write("GET /location HTTP/1.0\r\nHost: ip.oxylabs.io\r\nUser-Agent: browser-window-script\r\n\r\n"));
       let data = "";
       s.setEncoding("utf8");
       s.on("data", (d) => (data += d));
@@ -199,12 +253,14 @@ async function checkExitIp(w) {
   }
 }
 
-function count(w, game, upBytes, downBytes) {
-  w.up += upBytes; w.down += downBytes;
-  if (game) { w.gameUp += upBytes; w.gameDown += downBytes; }
+function count(w, s, upBytes, downBytes) {
+  w.up += upBytes;
+  w.down += downBytes;
+  w.bySite[s] = (w.bySite[s] || 0) + upBytes + downBytes;
 }
 
-// Local proxy the browser talks to: allows only ALLOW hosts, forwards them through Oxylabs, counts bytes.
+// Local proxy each browser window talks to: refuses blocked hosts, forwards the rest through Oxylabs
+// with the window's login, and counts every byte (so the totals match what Oxylabs bills).
 function startRelay(w) {
   return new Promise((resolve) => {
     const srv = net.createServer((client) => {
@@ -220,7 +276,9 @@ function startRelay(w) {
         const [method, target = ""] = buf.subarray(0, end).toString("latin1").split(" ");
         const early = buf.subarray(end + 4);
         const host = target.replace(/:\d+$/, "").replace(/^\[|\]$/g, "").toLowerCase();
-        if (method !== "CONNECT" || !isAllowed(host)) {
+        // Browsers send https (and wss) through CONNECT. Plain-http requests are refused: they would
+        // need the login sent with every request, and almost nothing uses plain http any more.
+        if (method !== "CONNECT" || !permitted(host)) {
           w.blocked++;
           client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
           return;
@@ -233,16 +291,16 @@ function startRelay(w) {
           client.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
           return;
         }
-        const game = isGame(host);
-        if (game) w.gameOpen++;
+        const s = site(host);
+        w.conns[s] = (w.conns[s] || 0) + 1;
         up.on("error", () => client.destroy());
-        up.on("close", () => { if (game) w.gameOpen--; client.destroy(); });
+        up.on("close", () => client.destroy());
         client.on("close", () => up.destroy());
         client.write("HTTP/1.1 200 Connection established\r\n\r\n");
-        if (rest.length) { client.write(rest); count(w, game, 0, rest.length); }
-        if (early.length) { up.write(early); count(w, game, early.length, 0); }
-        client.on("data", (c) => count(w, game, c.length, 0));
-        up.on("data", (c) => count(w, game, 0, c.length));
+        if (rest.length) { client.write(rest); count(w, s, 0, rest.length); }
+        if (early.length) { up.write(early); count(w, s, early.length, 0); }
+        client.on("data", (c) => count(w, s, c.length, 0));
+        up.on("data", (c) => count(w, s, 0, c.length));
         client.pipe(up);
         up.pipe(client);
         client.resume();
@@ -289,7 +347,7 @@ function screenSize() {
   return { w: 1920, h: 1040, top: 0 };
 }
 
-function launchBrowser(exe, w, idx, total, scr, server) {
+function launchBrowser(exe, w, idx, total, scr, url) {
   const cols = Math.ceil(Math.sqrt(total)), rows = Math.ceil(total / cols);
   const cellW = Math.floor(scr.w / cols), cellH = Math.floor(scr.h / rows);
   const profile = path.join(PROFILES, `window-${w.n}`);
@@ -302,14 +360,14 @@ function launchBrowser(exe, w, idx, total, scr, server) {
     "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble",
     // keep WebRTC from reaching out around the proxy with the real IP
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-    // the browser's own background downloads (they would be refused by the relay anyway)
+    // the browser's own background downloads (the relay refuses them too)
     "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
     "--no-pings", "--disable-domain-reliability", "--disable-breakpad", "--safebrowsing-disable-auto-update",
     "--disable-client-side-phishing-detection",
     "--disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,MediaRouter,Translate,AutofillServerCommunication",
   ];
-  if (flag("headless")) args.push("--headless=new"); // for testing the tool only
-  args.push(`https://arras.io/#${server}`);
+  if (flag("headless")) args.push("--headless=new"); // for testing the script only
+  args.push(url);
   w.browser = spawn(exe, args, { stdio: "ignore" });
   w.browser.on("exit", () => { w.exited = true; });
   w.browser.on("error", (e) => { w.exited = true; w.error = `could not start the browser: ${e.message}`; });
@@ -327,6 +385,30 @@ function closeBrowser(w, force) {
 let live = [];
 let stopping = false;
 let statusTimer = null;
+const startedAt = Date.now();
+
+function report() {
+  const minutes = (Date.now() - startedAt) / 60000;
+  console.log(`\nProxy data used this session (what Oxylabs counts), ${minutes.toFixed(1)} min:`);
+  for (const w of live) {
+    const total = w.up + w.down;
+    console.log(`  window ${w.n}  ${(w.ip || "").padEnd(15)}  ${mb(total).padStart(9)}   (${(total / 1e6 / Math.max(minutes, 0.1)).toFixed(1)} MB per minute)`);
+    const sites = Object.entries(w.bySite).sort((a, b) => b[1] - a[1]);
+    for (const [s, b] of sites.slice(0, 6)) console.log(`      ${s.padEnd(28)} ${mb(b).padStart(9)}   ${w.conns[s] || 0} connection(s)`);
+    if (sites.length > 6) console.log(`      ${`${sites.length - 6} other site(s)`.padEnd(28)} ${mb(sites.slice(6).reduce((a, [, b]) => a + b, 0)).padStart(9)}`);
+    console.log(`      ${"blocked (ads, background)".padEnd(28)} ${"0.0 MB".padStart(9)}   ${w.blocked} request(s)`);
+  }
+  console.log(`  total                      ${mb(live.reduce((a, w) => a + w.up + w.down, 0)).padStart(9)}`);
+  try {
+    const file = path.join(DATA_DIR, "last-session.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(file, JSON.stringify({
+      ended: new Date().toISOString(), minutes: +minutes.toFixed(1), platform: process.platform,
+      windows: live.map((w) => ({ window: w.n, ip: w.ip, totalBytes: w.up + w.down, bySite: w.bySite, connections: w.conns, blockedRequests: w.blocked })),
+    }, null, 2));
+    console.log(`\nSaved this report to ${file}`);
+  } catch {}
+}
 
 async function stop(reason) {
   if (stopping) return;
@@ -337,9 +419,7 @@ async function stop(reason) {
   for (let i = 0; i < 30 && live.some((w) => !w.exited); i++) await sleep(100);
   live.forEach((w) => closeBrowser(w, true));
   live.forEach((w) => w.relay?.close());
-  console.log("\nProxy data used this session (what Oxylabs counts):");
-  for (const w of live) console.log(`  window ${w.n}  ${(w.ip || "").padEnd(15)}  ${mb(w.up + w.down).padStart(9)}  (game ${mb(w.gameUp + w.gameDown)}, ${w.blocked} non-game requests refused)`);
-  console.log(`  total                     ${mb(live.reduce((a, w) => a + w.up + w.down, 0)).padStart(9)}`);
+  if (live.length) report();
   process.exit(0);
 }
 process.on("SIGINT", () => stop("Ctrl-C"));
@@ -348,21 +428,21 @@ process.on("exit", () => live.forEach((w) => closeBrowser(w, true)));
 process.on("uncaughtException", (e) => { console.error(e); stop(`error: ${e.message}`); });
 
 async function main() {
-  console.log("arras proxy launcher\n");
+  console.log("browser-window-script\n");
   const exe = findBrowser();
   if (!exe) die("Could not find Google Chrome or Microsoft Edge. Install Chrome, or pass its path with --browser.");
 
-  const { user, pass, type, windows, server } = await getSettings();
+  const { user, pass, type, windows, url } = await getSettings();
   const firstPort = Number(opt("first-port") || type.port);
   const upHost = opt("proxy-host") || type.host; // advanced: e.g. a local test proxy
   const wins = Array.from({ length: windows }, (_, i) => ({
     n: i + 1,
     upHost,
     upPort: type.sticky ? firstPort : firstPort + i,
-    // residential: one sticky session per window so each keeps its IP for the whole game
+    // residential: one sticky session per window so each keeps its IP for the whole visit
     user: type.prefix + user + (type.sticky ? `-sessid-${randomBytes(5).toString("hex")}-sesstime-1440` : ""),
     pass,
-    up: 0, down: 0, gameUp: 0, gameDown: 0, gameOpen: 0, lastGame: 0, blocked: 0,
+    up: 0, down: 0, last: 0, bySite: {}, conns: {}, blocked: 0,
     ip: null, where: "", error: null, authRejected: false, exited: false,
   }));
 
@@ -383,28 +463,28 @@ async function main() {
   const byIp = {};
   live.forEach((w) => (byIp[w.ip] ||= []).push(w.n));
   for (const [ip, ns] of Object.entries(byIp))
-    if (ns.length > 1) console.log(`\nWarning: windows ${ns.join(", ")} share the IP ${ip}. arras disconnects the older of two connections from one IP.`);
+    if (ns.length > 1) console.log(`\nWarning: windows ${ns.join(", ")} share the IP ${ip}. Sites that allow one connection per IP will drop one of them.`);
 
   for (const w of live) await startRelay(w);
   const scr = screenSize();
-  live.forEach((w, i) => launchBrowser(exe, w, i, live.length, scr, server));
-  console.log(`\nOpened ${live.length} window(s) on arras.io/#${server}. In each: press Play and complete "Verify you are human".`);
+  live.forEach((w, i) => launchBrowser(exe, w, i, live.length, scr, url));
+  const mode = allowOnly ? `only ${allowOnly.join(", ")} may use the proxy`
+    : blockAds ? "ads, trackers and browser background traffic are blocked" : "browser background traffic is blocked";
+  console.log(`\nOpened ${live.length} window(s) on ${url}\n(${mode})`);
   console.log(process.stdin.isTTY ? "Press Enter here to close all windows.\n" : "");
 
-  const t0 = Date.now();
   let last = Date.now();
   statusTimer = setInterval(() => {
     const now = Date.now(), dt = (now - last) / 1000;
     last = now;
-    const mins = Math.floor((now - t0) / 60000), secs = Math.floor((now - t0) / 1000) % 60;
+    const secs = Math.floor((now - startedAt) / 1000);
     const rows = live.map((w) => {
-      const rate = (w.gameDown - w.lastGame) / 1024 / dt;
-      w.lastGame = w.gameDown;
-      // In a game the server streams tens to hundreds of KiB/s; the menu and "Connecting..." stay near 0.
-      const state = w.exited ? "closed" : w.authRejected ? "LOGIN REJECTED" : rate >= 10 ? "playing" : "menu/waiting";
-      return `  window ${String(w.n).padEnd(3)} ${(w.ip || "").padEnd(15)}  ${state.padEnd(14)} game data ${rate.toFixed(1).padStart(6)} KiB/s   used ${mb(w.up + w.down)}`;
+      const total = w.up + w.down, rate = (total - w.last) / 1024 / dt;
+      w.last = total;
+      const state = w.exited ? "  closed" : w.authRejected ? "  LOGIN REJECTED" : "";
+      return `  window ${String(w.n).padEnd(3)} ${(w.ip || "").padEnd(15)}  ${rate.toFixed(1).padStart(7)} KiB/s   used ${mb(total)}${state}`;
     });
-    console.log(`[${mins}m${String(secs).padStart(2, "0")}s]\n${rows.join("\n")}`);
+    console.log(`[${Math.floor(secs / 60)}m${String(secs % 60).padStart(2, "0")}s]\n${rows.join("\n")}`);
     if (live.every((w) => w.exited)) stop("all windows were closed");
   }, 10000);
 

@@ -7,4 +7,4 @@ if ! command -v node >/dev/null 2>&1; then
   read -r -p "Press Enter to close"
   exit 1
 fi
-node arras-launcher.mjs "$@"
+node open-windows.mjs "$@"

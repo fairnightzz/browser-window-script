@@ -6,5 +6,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node arras-launcher.mjs %*
+node open-windows.mjs %*
 pause
