@@ -1,0 +1,5 @@
+# saved logins and browser profiles live in ~/.arras-proxy-launcher, never in this folder
+config.json
+profiles/
+node_modules/
+.DS_Store
