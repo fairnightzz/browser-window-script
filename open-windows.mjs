@@ -38,8 +38,9 @@ usage: node open-windows.mjs [options]        (with no options it asks for every
   --reset              ask for the login again instead of using the saved one
   --forget             delete the saved login and settings, then exit
   --minutes M          close everything after M minutes (default: run until you press Enter)
-  --openbox            let openbox mirror your mouse and keyboard from window 1 into the others
-                       (each window gets a control port that only this computer can reach)
+  --openbox            link the windows for openbox, which copies your mouse and keyboard from window 1
+                       into the others (each window gets a control port only this computer can reach)
+  --no-openbox         don't link them (with neither, it asks)
 
 The login can also come from the environment: OXYLABS_USER and OXYLABS_PASS.
 Saved settings, browser profiles and the last session's data report are in ${DEFAULT_DATA_DIR}`;
@@ -88,6 +89,7 @@ const ADS_AND_TRACKERS = [
 ];
 const matches = (host, list) => list.some((d) => host === d || host.endsWith("." + d));
 let allowOnly = null; // set from --allow-only / saved settings
+let linkOpenbox = false; // set from --openbox / --no-openbox / the question / saved settings
 const blockAds = !flag("no-block");
 function permitted(host) {
   if (allowOnly) return matches(host, allowOnly);
@@ -192,7 +194,11 @@ async function getSettings() {
   const allow = allowArg !== undefined ? allowArg : saved?.allowOnly;
   allowOnly = allow ? allow.split(",").map((d) => d.trim().toLowerCase().replace(/^\*?\./, "")).filter(Boolean) : null;
 
-  const settings = { user, pass, type: type.key, windows, url, ...(allowOnly ? { allowOnly: allowOnly.join(",") } : {}) };
+  if (flag("openbox")) linkOpenbox = true;
+  else if (flag("no-openbox")) linkOpenbox = false;
+  else linkOpenbox = /^y/i.test(await ask("Link the windows for openbox, so your mouse and keyboard in window 1 also go to the others? (y/n)", saved?.openbox ? "y" : "n"));
+
+  const settings = { user, pass, type: type.key, windows, url, ...(allowOnly ? { allowOnly: allowOnly.join(",") } : {}), ...(linkOpenbox ? { openbox: true } : {}) };
   if (usingSaved) saveConfig(settings);
   else if (!process.env.OXYLABS_PASS) {
     const a = await ask(`Save this login for next time? It is stored unencrypted in ${CONFIG} (Y/n)`, "Y");
@@ -372,7 +378,7 @@ function launchBrowser(exe, w, idx, total, scr, url) {
     "--disable-client-side-phishing-detection",
     "--disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,MediaRouter,Translate,AutofillServerCommunication",
   ];
-  if (flag("openbox")) args.push(
+  if (linkOpenbox) args.push(
     "--remote-debugging-port=0", // a free port on 127.0.0.1, written to DevToolsActivePort in the profile
     // windows that are not in front must keep running at full speed to follow along
     "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
@@ -482,9 +488,13 @@ async function main() {
   const mode = allowOnly ? `only ${allowOnly.join(", ")} may use the proxy`
     : blockAds ? "ads, trackers and browser background traffic are blocked" : "browser background traffic is blocked";
   console.log(`\nOpened ${live.length} window(s) on ${url}\n(${mode})`);
-  if (flag("openbox")) {
-    const openbox = path.join(path.dirname(fileURLToPath(import.meta.url)), "openbox", "openbox.mjs");
-    console.log(`To mirror window 1 into the others, run this in a second terminal:\n  node "${openbox}" --attach${opt("data-dir") ? ` "${PROFILES}"` : ""}`);
+  if (linkOpenbox) {
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "openbox");
+    const start = path.join(dir, IS_WIN ? "start-windows.bat" : "start-mac.command");
+    const custom = opt("data-dir") ? ` "${PROFILES}"` : "";
+    console.log(`\nThe windows are linked for openbox. When they're ready, start copying window 1 into the others with`
+      + `\n  node "${path.join(dir, "openbox.mjs")}" --attach${custom}`
+      + `\nin a second terminal${custom ? "" : `, or double-click ${start}`}.`);
   }
   console.log(process.stdin.isTTY ? "Press Enter here to close all windows.\n" : "");
 

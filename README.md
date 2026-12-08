@@ -28,7 +28,9 @@ The first time, it asks for:
 2. The proxy type: ISP, Dedicated ISP, Datacenter or Residential.
 3. How many windows to open.
 4. The link to open in every window.
-5. Whether to save all this for next time (yes by default).
+5. Whether to link the windows for [openbox](openbox), which copies your mouse and keyboard from window 1 into
+   the others (no by default). If you say yes, it prints the command that starts openbox once the windows are open.
+6. Whether to save all this for next time (yes by default).
 
 Next time it offers the saved login, and the saved window count and link as defaults, so you can just press Enter.
 
@@ -53,7 +55,7 @@ node open-windows.mjs --url example.com --windows 3     skip those two questions
 node open-windows.mjs --type residential                isp | dedicated-isp | datacenter | residential
 node open-windows.mjs --first-port 8003                 start at a different IP in your proxy list
 node open-windows.mjs --allow-only site.com,cdn.com     strict mode, see below
-node open-windows.mjs --openbox                         let openbox mirror window 1 into the others, see below
+node open-windows.mjs --openbox                         link the windows for openbox without asking, see below
 node open-windows.mjs --reset                           type a different login
 node open-windows.mjs --forget                          delete the saved login and settings
 node open-windows.mjs --help                            everything else
@@ -62,7 +64,7 @@ node open-windows.mjs --help                            everything else
 ### Mirroring one window into the others: `--openbox`
 
 The openbox tool, in the [`openbox`](openbox) folder, copies your mouse and keyboard from window 1 (top-left) into
-every other window. Open the windows with `--openbox`, get each one ready, then in a second terminal run
+every other window. Answer yes when it asks to link the windows (or pass `--openbox`), get each one ready, then in a second terminal run
 `node openbox/openbox.mjs --attach` (or double-click `openbox/start-mac.command` or `openbox\start-windows.bat`).
 See [openbox/README.md](openbox/README.md). This script itself still never sends input. `--openbox` only
 gives each window a control port that just this computer can reach.

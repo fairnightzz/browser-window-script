@@ -20,11 +20,10 @@ Nothing else to install.
 
 ### With browser-window-script (one proxy IP per window)
 
-1. Open the windows with the extra `--openbox` option, in the main folder of this repo (one level up from here):
-
-   ```
-   node open-windows.mjs --openbox
-   ```
+1. Open the windows with browser-window-script as usual (double-click its `start-mac.command` /
+   `start-windows.bat`, or `node open-windows.mjs` in the main folder of this repo) and answer **yes** when it
+   asks "Link the windows for openbox". It remembers the answer, and `--openbox` skips the question. When the
+   windows are open it prints the command for step 3.
 
 2. Get each window ready the way you normally would, including any "Verify you are human" checks.
 3. Start mirroring, in a second terminal, in this `openbox` folder:
@@ -88,7 +87,7 @@ opening them already do that.
 
 | What you see | What to check |
 |---|---|
-| `Need at least two open windows` / `no control port` | Open the windows with `node open-windows.mjs --openbox`. Windows opened without `--openbox` can't be controlled. |
+| `Need at least two open windows` / `no control port` | Open the windows again and answer yes to "Link the windows for openbox" (or pass `--openbox`). Windows opened without linking can't be controlled. |
 | `window N  not open` | That window was closed, or this is left over from an earlier session. Open the windows again. |
 | The other windows don't react | Check the terminal for `Paused`. Make sure you're using window 1 and clicking inside the page, not the address bar. |
 | Clicks land in the wrong place in one window | That window is a different size or zoom level. Make them match (Cmd/Ctrl + 0 resets zoom). |

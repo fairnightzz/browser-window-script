@@ -157,7 +157,7 @@ async function connect(w, waitMs) {
   let lines;
   for (;;) {
     try { lines = readFileSync(file, "utf8").split("\n").map((s) => s.trim()); if (lines[1]) break; } catch {}
-    if (Date.now() > deadline) throw new Error("no control port (open the windows with browser-window-script --openbox)");
+    if (Date.now() > deadline) throw new Error("not linked for openbox");
     await sleep(150);
   }
   let ws;
@@ -484,7 +484,7 @@ async function main() {
     wins = wins.filter((w, i) => results[i].status === "fulfilled");
     if (wins.length < 2)
       return die(`Need at least two open windows to mirror between, found ${wins.length} in ${dir}.\n`
-        + "Open them with:  node open-windows.mjs --openbox   (in the folder above openbox)");
+        + "Open them with browser-window-script and answer yes to \"Link the windows for openbox\" (or pass --openbox).");
   } else {
     const exe = findBrowser();
     if (!exe) return die("Could not find Google Chrome. Install it, or pass its path with --browser.");
