@@ -66,7 +66,8 @@ node open-windows.mjs --help                            everything else
 The openbox tool, in the [`openbox`](openbox) folder, copies your mouse and keyboard from window 1 (top-left) into
 every other window. Answer yes when it asks to link the windows (or pass `--openbox`), get each one ready, then in a second terminal run
 `node openbox/openbox.mjs --attach` (or double-click `openbox/start-mac.command` or `openbox\start-windows.bat`).
-See [openbox/README.md](openbox/README.md). This script itself still never sends input. `--openbox` only
+Windows that are already open can be linked too, at `chrome://inspect/#remote-debugging` in each one; see
+[openbox/README.md](openbox/README.md). This script itself still never sends input. `--openbox` only
 gives each window a control port that just this computer can reach.
 
 ## Keeping proxy usage low

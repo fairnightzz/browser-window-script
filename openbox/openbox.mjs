@@ -61,7 +61,10 @@ const die = (msg) => { console.error(`\n${msg}`); stop("error", 1); };
 
 // ---------------------------------------------------------------- a minimal WebSocket client
 // Enough for the DevTools protocol on 127.0.0.1: text frames, fragmentation, ping/pong, close.
-function wsConnect(url) {
+// A Chrome whose remote debugging was switched on at chrome://inspect/#remote-debugging (instead of with
+// --remote-debugging-port) asks its user to Allow each connection, and holds the handshake until they do.
+// onWaiting is called once the connection is open but unanswered for a moment, i.e. Chrome is asking.
+function wsConnect(url, { timeoutMs = 5000, onWaiting } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const req = http.request({
@@ -71,10 +74,12 @@ function wsConnect(url) {
         "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
       },
     });
-    req.setTimeout(5000, () => req.destroy(new Error("the browser did not answer")));
-    req.on("upgrade", (res, socket, head) => resolve(new WS(socket, head)));
-    req.on("response", (res) => { res.resume(); reject(new Error(`the browser refused (HTTP ${res.statusCode})`)); });
-    req.on("error", reject);
+    let asking = null;
+    req.on("socket", (s) => s.once("connect", () => { if (onWaiting) asking = setTimeout(onWaiting, 1500); }));
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error("the browser did not answer"), { timedOut: true })));
+    req.on("upgrade", (res, socket, head) => { clearTimeout(asking); resolve(new WS(socket, head)); });
+    req.on("response", (res) => { clearTimeout(asking); res.resume(); reject(new Error(`the browser refused (HTTP ${res.statusCode})`)); });
+    req.on("error", (e) => { clearTimeout(asking); reject(e); });
     req.end();
   });
 }
@@ -151,7 +156,7 @@ class CDP extends EventEmitter {
 
 // Chrome started with --remote-debugging-port=0 picks a free port and writes it, with the browser's
 // WebSocket path, to DevToolsActivePort in its profile folder. Connect there and attach to its tab.
-async function connect(w, waitMs) {
+async function connect(w, waitMs, allowMs = 5000) {
   const file = path.join(w.profile, "DevToolsActivePort");
   const deadline = Date.now() + waitMs;
   let lines;
@@ -160,13 +165,19 @@ async function connect(w, waitMs) {
     if (Date.now() > deadline) throw new Error("not linked for openbox");
     await sleep(150);
   }
-  let ws;
-  try { ws = await wsConnect(`ws://127.0.0.1:${lines[0]}${lines[1]}`); }
-  catch { throw new Error("not open"); }
+  let ws, asked = false;
+  const onWaiting = () => { asked = true; console.log(`  window ${w.n}  Chrome is asking: click "Allow" in that window`); };
+  try { ws = await wsConnect(`ws://127.0.0.1:${lines[0]}${lines[1]}`, { timeoutMs: allowMs, onWaiting }); }
+  catch (e) {
+    if (!asked) throw new Error("not open");
+    throw new Error(e.timedOut ? `"Allow" was not clicked within ${Math.round(allowMs / 1000)} s` : "the connection was not allowed");
+  }
   w.cdp = new CDP(ws);
   for (;;) {
     const { targetInfos } = await w.cdp.send("Target.getTargets");
-    const tab = targetInfos.find((t) => t.type === "page" && !/^(devtools|chrome-extension):/.test(t.url));
+    const pages = targetInfos.filter((t) => t.type === "page" && !/^(devtools|chrome-extension):/.test(t.url));
+    // the web page, not a chrome:// tab such as the one used to switch remote debugging on
+    const tab = pages.find((t) => !/^chrome(-untrusted)?:/.test(t.url)) || pages[0];
     if (tab) {
       const { sessionId } = await w.cdp.send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
       w.sessionId = sessionId;
@@ -479,12 +490,14 @@ async function main() {
     const num = (d) => Number(d.split("-")[1]);
     const names = existsSync(dir) ? readdirSync(dir).filter((d) => /^window-\d+$/.test(d)).sort((a, b) => num(a) - num(b)) : [];
     wins = names.map((d) => ({ n: num(d), profile: path.join(dir, d) }));
-    const results = await Promise.allSettled(wins.map((w) => connect(w, 0)));
+    const results = await Promise.allSettled(wins.map((w) => connect(w, 0, 120000)));
     results.forEach((r, i) => console.log(`  window ${wins[i].n}  ${r.status === "fulfilled" ? "connected" : r.reason.message}`));
     wins = wins.filter((w, i) => results[i].status === "fulfilled");
     if (wins.length < 2)
-      return die(`Need at least two open windows to mirror between, found ${wins.length} in ${dir}.\n`
-        + "Open them with browser-window-script and answer yes to \"Link the windows for openbox\" (or pass --openbox).");
+      return die(`Need at least two linked windows to mirror between, found ${wins.length} in ${dir}.\n\n`
+        + "To link windows that are already open: in each one, open a new tab, go to chrome://inspect/#remote-debugging\n"
+        + "and tick \"Allow remote debugging for this browser instance\". Then run this again and click \"Allow\" in each window.\n"
+        + "To link them as they open: answer yes to \"Link the windows for openbox\" in browser-window-script.");
   } else {
     const exe = findBrowser();
     if (!exe) return die("Could not find Google Chrome. Install it, or pass its path with --browser.");
@@ -509,7 +522,8 @@ async function main() {
   }
   setInterval(() => followers.forEach(refreshSize), 1000);
   await installCapture(leader);
-  await leader.send("Page.bringToFront").catch(() => {});
+  // show the mirrored tab in every window (a chrome:// tab may be in front), leader last so it ends up on top
+  for (const w of [...followers, leader]) await w.send("Page.bringToFront").catch(() => {});
 
   console.log(`\nMirroring window ${leader.n} into window${followers.length > 1 ? "s" : ""} ${followers.map((f) => f.n).join(", ")}.`);
   console.log(`Use window ${leader.n}${leader.n === 1 ? " (top-left)" : ""}. Type p + Enter here to pause or resume, q + Enter to quit.`);

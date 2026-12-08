@@ -36,6 +36,22 @@ Nothing else to install.
 
 Quitting openbox leaves the windows open. Close them from browser-window-script as usual.
 
+### Windows that are already open
+
+If the windows were opened without linking, for example because you're already in a game, you can link them
+without closing them. This needs Chrome 144 or newer.
+
+1. In each window, open a new tab (Cmd+T, or Ctrl+T on Windows), go to `chrome://inspect/#remote-debugging` and
+   tick **Allow remote debugging for this browser instance**. You can close that tab again; if you leave it
+   open, openbox uses the web page anyway.
+2. Run `node openbox.mjs --attach`, or double-click the start file.
+3. Each window then asks whether to allow the connection. Click **Allow** in each one. openbox lists the windows
+   that are waiting, and gives up on a window after 2 minutes.
+
+Chrome's documentation says each window shows "Chrome is being controlled by automated test software" while openbox
+is connected. The tick stays on for that window's profile, so those windows start linked next time too. Chrome
+asks you to Allow every time openbox connects. To turn it off, untick it on the same page.
+
 ### On its own
 
 ```
@@ -78,7 +94,8 @@ opening them already do that.
 
 - **Control port:** with `--openbox`, or when openbox opens the windows itself, each window listens on a port
   that only this computer can reach. While those windows are open, any program on this computer could use it to
-  control them. They use their own browser profiles, never your normal Chrome profile.
+  control them. They use their own browser profiles, never your normal Chrome profile. Windows linked at
+  `chrome://inspect/#remote-debugging` instead ask you to Allow each connection.
 - **Keeping up:** the other windows run at full speed even when they're behind other windows. A move in window 1
   reaches the others in about 1-3 ms (measured with 3 windows).
 - **Debug output:** set `OPENBOX_DEBUG=1` to log any event a window took more than 50 ms to handle.
@@ -87,7 +104,9 @@ opening them already do that.
 
 | What you see | What to check |
 |---|---|
-| `Need at least two open windows` / `no control port` | Open the windows again and answer yes to "Link the windows for openbox" (or pass `--openbox`). Windows opened without linking can't be controlled. |
+| `Need at least two linked windows` / `not linked for openbox` | Link the open windows at `chrome://inspect/#remote-debugging` (see "Windows that are already open"), or open them again and answer yes to "Link the windows for openbox". |
+| `Chrome is asking: click "Allow" in that window` | Chrome's permission prompt is waiting in that window. Click Allow there. |
+| `"Allow" was not clicked` / `the connection was not allowed` | Run openbox again and click Allow in that window. |
 | `window N  not open` | That window was closed, or this is left over from an earlier session. Open the windows again. |
 | The other windows don't react | Check the terminal for `Paused`. Make sure you're using window 1 and clicking inside the page, not the address bar. |
 | Clicks land in the wrong place in one window | That window is a different size or zoom level. Make them match (Cmd/Ctrl + 0 resets zoom). |
