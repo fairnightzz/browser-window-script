@@ -53,10 +53,18 @@ node open-windows.mjs --url example.com --windows 3     skip those two questions
 node open-windows.mjs --type residential                isp | dedicated-isp | datacenter | residential
 node open-windows.mjs --first-port 8003                 start at a different IP in your proxy list
 node open-windows.mjs --allow-only site.com,cdn.com     strict mode, see below
+node open-windows.mjs --openbox                         let openbox mirror window 1 into the others, see below
 node open-windows.mjs --reset                           type a different login
 node open-windows.mjs --forget                          delete the saved login and settings
 node open-windows.mjs --help                            everything else
 ```
+
+### Mirroring one window into the others: `--openbox`
+
+The separate openbox tool (its own folder, next to this one) copies your mouse and keyboard from window 1
+(top-left) into every other window. Open the windows with `--openbox`, get each one ready, then run
+`node openbox.mjs --attach` in the openbox folder. This script itself still never sends input. `--openbox` only
+gives each window a control port that just this computer can reach.
 
 ## Keeping proxy usage low
 

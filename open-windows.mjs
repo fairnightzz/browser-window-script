@@ -3,6 +3,8 @@
 //
 // Opens several browser windows on one web address, each going out through its own Oxylabs proxy IP.
 // You use every window yourself: the script never clicks, types or sends input to the page.
+// With --openbox it also opens a local control port per window, so the separate openbox tool can mirror
+// your mouse and keyboard from window 1 into the others.
 //
 //   node open-windows.mjs            asks for everything
 //   node open-windows.mjs --help     all options
@@ -35,6 +37,8 @@ usage: node open-windows.mjs [options]        (with no options it asks for every
   --reset              ask for the login again instead of using the saved one
   --forget             delete the saved login and settings, then exit
   --minutes M          close everything after M minutes (default: run until you press Enter)
+  --openbox            let openbox mirror your mouse and keyboard from window 1 into the others
+                       (each window gets a control port that only this computer can reach)
 
 The login can also come from the environment: OXYLABS_USER and OXYLABS_PASS.
 Saved settings, browser profiles and the last session's data report are in ${DEFAULT_DATA_DIR}`;
@@ -352,6 +356,7 @@ function launchBrowser(exe, w, idx, total, scr, url) {
   const cellW = Math.floor(scr.w / cols), cellH = Math.floor(scr.h / rows);
   const profile = path.join(PROFILES, `window-${w.n}`);
   mkdirSync(profile, { recursive: true });
+  rmSync(path.join(profile, "DevToolsActivePort"), { force: true }); // left by an earlier --openbox run: it would point openbox at nothing
   const args = [
     `--user-data-dir=${profile}`,
     `--proxy-server=http://127.0.0.1:${w.localPort}`,
@@ -366,6 +371,11 @@ function launchBrowser(exe, w, idx, total, scr, url) {
     "--disable-client-side-phishing-detection",
     "--disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,MediaRouter,Translate,AutofillServerCommunication",
   ];
+  if (flag("openbox")) args.push(
+    "--remote-debugging-port=0", // a free port on 127.0.0.1, written to DevToolsActivePort in the profile
+    // windows that are not in front must keep running at full speed to follow along
+    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
+  );
   if (flag("headless")) args.push("--headless=new"); // for testing the script only
   args.push(url);
   w.browser = spawn(exe, args, { stdio: "ignore" });
@@ -471,6 +481,7 @@ async function main() {
   const mode = allowOnly ? `only ${allowOnly.join(", ")} may use the proxy`
     : blockAds ? "ads, trackers and browser background traffic are blocked" : "browser background traffic is blocked";
   console.log(`\nOpened ${live.length} window(s) on ${url}\n(${mode})`);
+  if (flag("openbox")) console.log(`To mirror window 1 into the others, run in the openbox folder:  node openbox.mjs --attach${opt("data-dir") ? ` "${PROFILES}"` : ""}`);
   console.log(process.stdin.isTTY ? "Press Enter here to close all windows.\n" : "");
 
   let last = Date.now();
