@@ -61,9 +61,10 @@ node open-windows.mjs --help                            everything else
 
 ### Mirroring one window into the others: `--openbox`
 
-The separate openbox tool (its own folder, next to this one) copies your mouse and keyboard from window 1
-(top-left) into every other window. Open the windows with `--openbox`, get each one ready, then run
-`node openbox.mjs --attach` in the openbox folder. This script itself still never sends input. `--openbox` only
+The openbox tool, in the [`openbox`](openbox) folder, copies your mouse and keyboard from window 1 (top-left) into
+every other window. Open the windows with `--openbox`, get each one ready, then in a second terminal run
+`node openbox/openbox.mjs --attach` (or double-click `openbox/start-mac.command` or `openbox\start-windows.bat`).
+See [openbox/README.md](openbox/README.md). This script itself still never sends input. `--openbox` only
 gives each window a control port that just this computer can reach.
 
 ## Keeping proxy usage low

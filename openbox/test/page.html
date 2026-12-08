@@ -1,0 +1,16 @@
+<!doctype html><html><head><style>html,body{margin:0;height:100%;overflow:hidden}#txt{position:absolute;left:20px;top:20px;width:200px;height:30px}</style></head>
+<body><input id="txt">
+<script>
+window.__log = [];
+const L = (e, extra = {}) => __log.push({ type: e.type, trusted: e.isTrusted, t: Date.now(), ...extra });
+if (location.search.includes("cancel")) {
+  // behave like a hostile game page: swallow everything in the capture phase before anyone else
+  for (const t of ["pointerdown", "pointermove", "pointerup", "keydown", "keyup", "wheel"])
+    addEventListener(t, (e) => { L(e, { x: e.clientX, y: e.clientY, key: e.key, code: e.code }); e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, passive: false });
+}
+for (const t of ["mousedown", "mouseup", "click", "dblclick", "contextmenu"])
+  addEventListener(t, (e) => { L(e, { x: e.clientX, y: e.clientY, button: e.button, buttons: e.buttons, detail: e.detail }); if (t === "contextmenu") e.preventDefault(); }, true);
+addEventListener("pointermove", (e) => L(e, { x: e.clientX, y: e.clientY, buttons: e.buttons }), true);
+addEventListener("wheel", (e) => L(e, { dx: e.deltaX, dy: e.deltaY }), true);
+for (const t of ["keydown", "keyup", "keypress"]) addEventListener(t, (e) => L(e, { key: e.key, code: e.code, keyCode: e.keyCode, repeat: e.repeat, shift: e.shiftKey }), true);
+</script></body></html>

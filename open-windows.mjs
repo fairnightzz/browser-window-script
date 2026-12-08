@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import tls from "node:tls";
+import { fileURLToPath } from "node:url";
 
 const DEFAULT_DATA_DIR = path.join(os.homedir(), ".browser-window-script");
 const HELP = `browser-window-script - open one browser window per Oxylabs proxy IP
@@ -481,7 +482,10 @@ async function main() {
   const mode = allowOnly ? `only ${allowOnly.join(", ")} may use the proxy`
     : blockAds ? "ads, trackers and browser background traffic are blocked" : "browser background traffic is blocked";
   console.log(`\nOpened ${live.length} window(s) on ${url}\n(${mode})`);
-  if (flag("openbox")) console.log(`To mirror window 1 into the others, run in the openbox folder:  node openbox.mjs --attach${opt("data-dir") ? ` "${PROFILES}"` : ""}`);
+  if (flag("openbox")) {
+    const openbox = path.join(path.dirname(fileURLToPath(import.meta.url)), "openbox", "openbox.mjs");
+    console.log(`To mirror window 1 into the others, run this in a second terminal:\n  node "${openbox}" --attach${opt("data-dir") ? ` "${PROFILES}"` : ""}`);
+  }
   console.log(process.stdin.isTTY ? "Press Enter here to close all windows.\n" : "");
 
   let last = Date.now();
